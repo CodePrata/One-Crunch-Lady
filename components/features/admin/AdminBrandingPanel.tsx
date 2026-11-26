@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { resetHeaderImage, setHeaderImage } from "@/app/actions/admin";
-import { assertOk } from "@/lib/admin-client";
-import type { AdminBranding } from "@/types/admin";
 import CloudinaryImageField from "@/components/features/admin/CloudinaryImageField";
+import PendingLabel from "@/components/features/admin/PendingLabel";
+import { useAdminPending } from "@/hooks/useAdminPending";
+import { assertOk, errorMessage } from "@/lib/admin-client";
+import type { AdminBranding, AdminFeedbackHandler } from "@/types/admin";
 import { HeaderMascot, HeaderWordmark } from "@/components/layout/HeaderLogo";
 import { defaultHeaderMascot } from "@/config/site";
 import type { BrandingSlot } from "@/lib/validations/branding";
@@ -62,7 +64,7 @@ export default function AdminBrandingPanel({
   onFeedback,
 }: {
   initialBranding: AdminBranding;
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const savedMascot = toBrandImage(
     initialBranding.header_mascot_url,
@@ -96,11 +98,11 @@ function BrandingSlotCard({
 }: {
   slot: BrandingSlot;
   saved: BrandImage | null;
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const router = useRouter();
   const [draft, setDraft] = useState<ImageDraft>(EMPTY_DRAFT);
-  const [isBusy, setIsBusy] = useState(false);
+  const { isPending: isBusy, isPendingFor, run } = useAdminPending();
   const copy = SLOT_COPY[slot];
 
   const draftImage = draftToImage(draft);
@@ -109,43 +111,41 @@ function BrandingSlotCard({
   const hasUnsavedUpload = draft.url !== "";
   const canSave = draftImage !== null && !isBusy;
 
-  async function handleSave() {
+  function handleSave() {
     if (!draftImage) {
       return;
     }
-    setIsBusy(true);
-    try {
-      const result = await setHeaderImage(slot, {
-        image_url: draftImage.url,
-        image_width: draftImage.width,
-        image_height: draftImage.height,
-      });
-      assertOk(result);
-      onFeedback(`${copy.title} saved.`);
-      setDraft(EMPTY_DRAFT);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to save logo.");
-    } finally {
-      setIsBusy(false);
-    }
+    return run("save", async () => {
+      try {
+        const result = await setHeaderImage(slot, {
+          image_url: draftImage.url,
+          image_width: draftImage.width,
+          image_height: draftImage.height,
+        });
+        assertOk(result);
+        onFeedback({ tone: "success", message: `${copy.title} saved.` });
+        setDraft(EMPTY_DRAFT);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to save logo.") });
+      }
+    });
   }
 
-  async function handleReset() {
+  function handleReset() {
     if (!window.confirm(copy.resetConfirm)) {
       return;
     }
-    setIsBusy(true);
-    try {
-      assertOk(await resetHeaderImage(slot));
-      onFeedback(`${copy.title} reset.`);
-      setDraft(EMPTY_DRAFT);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to reset logo.");
-    } finally {
-      setIsBusy(false);
-    }
+    return run("reset", async () => {
+      try {
+        assertOk(await resetHeaderImage(slot));
+        onFeedback({ tone: "success", message: `${copy.title} reset.` });
+        setDraft(EMPTY_DRAFT);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to reset logo.") });
+      }
+    });
   }
 
   return (
@@ -184,9 +184,12 @@ function BrandingSlotCard({
           type="button"
           onClick={handleSave}
           disabled={!canSave}
-          className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-not-allowed disabled:opacity-60"
+          aria-busy={isPendingFor("save")}
+          className={`tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark ${
+            isBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed disabled:opacity-60"
+          }`}
         >
-          Save
+          <PendingLabel pending={isPendingFor("save")} idle="Save" busy="Saving…" />
         </button>
         {hasUnsavedUpload ? (
           <button
@@ -203,9 +206,10 @@ function BrandingSlotCard({
             type="button"
             onClick={handleReset}
             disabled={isBusy}
-            className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red"
+            aria-busy={isPendingFor("reset")}
+            className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red disabled:cursor-wait"
           >
-            {copy.reset}
+            <PendingLabel pending={isPendingFor("reset")} idle={copy.reset} busy="Resetting…" />
           </button>
         ) : null}
       </div>

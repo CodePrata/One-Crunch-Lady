@@ -96,3 +96,12 @@ export interface AdminBranding {
  * exists." - returning the message instead keeps it.
  */
 export type AdminResult = { ok: true } | { ok: false; error: string };
+
+/** A message for the admin dashboard's toast (AdminToast). */
+export interface AdminFeedback {
+  tone: "success" | "error";
+  message: string;
+}
+
+/** How every admin panel reports the outcome of an action to the tab shell. */
+export type AdminFeedbackHandler = (feedback: AdminFeedback) => void;

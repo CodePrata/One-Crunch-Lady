@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { createBanner, deleteBanner, toggleBannerActive } from "@/app/actions/admin";
-import { assertOk } from "@/lib/admin-client";
-import type { AdminBanner } from "@/types/admin";
 import CloudinaryImageField from "@/components/features/admin/CloudinaryImageField";
+import PendingLabel from "@/components/features/admin/PendingLabel";
+import { useAdminPending } from "@/hooks/useAdminPending";
+import { assertOk, errorMessage } from "@/lib/admin-client";
+import type { AdminBanner, AdminFeedbackHandler } from "@/types/admin";
 
 interface BannerDraft {
   image_url: string;
@@ -34,9 +36,10 @@ export default function AdminBannersPanel({
   onFeedback,
 }: {
   initialBanners: AdminBanner[];
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const router = useRouter();
+  const { isPending, isPendingFor, run } = useAdminPending();
   const [banners, setBanners] = useState<AdminBanner[]>(initialBanners);
   const [isCreatingBanner, setIsCreatingBanner] = useState(false);
   const [newBanner, setNewBanner] = useState<BannerDraft>(EMPTY_BANNER_DRAFT);
@@ -45,64 +48,75 @@ export default function AdminBannersPanel({
     setBanners(initialBanners);
   }, [initialBanners]);
 
-  async function handleCreateBanner(event: React.FormEvent<HTMLFormElement>) {
+  function handleCreateBanner(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    try {
-      const result = await createBanner({
-        image_url: newBanner.image_url,
-        alt_text: newBanner.alt_text,
-        sort_order: newBanner.sort_order ? Number(newBanner.sort_order) : undefined,
-        // Optional - Cloudinary doesn't always hand back dimensions (see
-        // CloudinaryImageField's onSuccess comment). When missing,
-        // /promotion just falls back to a safe, non-cropping display
-        // rather than blocking banner creation entirely over it.
-        image_width: newBanner.image_width ?? undefined,
-        image_height: newBanner.image_height ?? undefined,
-      });
-      assertOk(result);
-      onFeedback(
-        newBanner.image_width && newBanner.image_height
-          ? "Banner created."
-          : "Banner created, but its dimensions weren't captured - it'll display letterboxed until you re-upload it."
-      );
-      setNewBanner(EMPTY_BANNER_DRAFT);
-      setIsCreatingBanner(false);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to create banner.");
-    }
+    return run("create", async () => {
+      try {
+        const result = await createBanner({
+          image_url: newBanner.image_url,
+          alt_text: newBanner.alt_text,
+          sort_order: newBanner.sort_order ? Number(newBanner.sort_order) : undefined,
+          // Optional - Cloudinary doesn't always hand back dimensions (see
+          // CloudinaryImageField's onSuccess comment). When missing,
+          // /promotion just falls back to a safe, non-cropping display
+          // rather than blocking banner creation entirely over it.
+          image_width: newBanner.image_width ?? undefined,
+          image_height: newBanner.image_height ?? undefined,
+        });
+        assertOk(result);
+        onFeedback({
+          tone: "success",
+          message:
+            newBanner.image_width && newBanner.image_height
+              ? "Banner created."
+              : "Banner created, but its dimensions weren't captured - it'll display letterboxed until you re-upload it.",
+        });
+        setNewBanner(EMPTY_BANNER_DRAFT);
+        setIsCreatingBanner(false);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to create banner.") });
+      }
+    });
   }
 
-  async function handleToggleBanner(bannerId: string, isActive: boolean) {
-    try {
-      assertOk(await toggleBannerActive(bannerId, isActive));
-      onFeedback("Banner updated.");
-      setBanners((current) =>
-        current.map((banner) =>
-          banner.id === bannerId ? { ...banner, is_active: isActive } : banner
-        )
-      );
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to update banner.");
-    }
+  function handleToggleBanner(bannerId: string, isActive: boolean) {
+    return run(`toggle:${bannerId}`, async () => {
+      try {
+        assertOk(await toggleBannerActive(bannerId, isActive));
+        onFeedback({
+          tone: "success",
+          message: isActive ? "Banner is now showing." : "Banner hidden from the Promotion page.",
+        });
+        setBanners((current) =>
+          current.map((banner) =>
+            banner.id === bannerId ? { ...banner, is_active: isActive } : banner
+          )
+        );
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to update banner.") });
+      }
+    });
   }
 
-  async function handleDeleteBanner(bannerId: string) {
+  function handleDeleteBanner(bannerId: string) {
     const confirmed = window.confirm("Delete this banner? This cannot be undone.");
     if (!confirmed) {
       return;
     }
 
-    try {
-      assertOk(await deleteBanner(bannerId));
-      onFeedback("Banner deleted.");
-      setBanners((current) => current.filter((banner) => banner.id !== bannerId));
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to delete banner.");
-    }
+    return run(`delete:${bannerId}`, async () => {
+      try {
+        assertOk(await deleteBanner(bannerId));
+        onFeedback({ tone: "success", message: "Banner deleted." });
+        setBanners((current) => current.filter((banner) => banner.id !== bannerId));
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to delete banner.") });
+      }
+    });
   }
 
   return (
@@ -150,10 +164,19 @@ export default function AdminBannersPanel({
             />
             <button
               type="submit"
-              disabled={!newBanner.image_url}
-              className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={!newBanner.image_url || isPending}
+              aria-busy={isPendingFor("create")}
+              className={`tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark ${
+                isPending
+                  ? "disabled:cursor-wait"
+                  : "disabled:cursor-not-allowed disabled:opacity-60"
+              }`}
             >
-              Create Banner
+              <PendingLabel
+                pending={isPendingFor("create")}
+                idle="Create Banner"
+                busy="Creating…"
+              />
             </button>
           </form>
         ) : null}
@@ -197,20 +220,32 @@ export default function AdminBannersPanel({
                   <button
                     type="button"
                     onClick={() => handleToggleBanner(banner.id, !banner.is_active)}
-                    className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold ${
+                    disabled={isPending}
+                    aria-busy={isPendingFor(`toggle:${banner.id}`)}
+                    className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold disabled:cursor-wait ${
                       banner.is_active
                         ? "bg-hero-yellow text-cookie-brown-dark"
                         : "bg-cookie-brown-dark text-flour-white"
                     }`}
                   >
-                    {banner.is_active ? "Deactivate" : "Activate"}
+                    <PendingLabel
+                      pending={isPendingFor(`toggle:${banner.id}`)}
+                      idle={banner.is_active ? "Deactivate" : "Activate"}
+                      busy={banner.is_active ? "Deactivating…" : "Activating…"}
+                    />
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteBanner(banner.id)}
-                    className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red"
+                    disabled={isPending}
+                    aria-busy={isPendingFor(`delete:${banner.id}`)}
+                    className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red disabled:cursor-wait"
                   >
-                    Delete
+                    <PendingLabel
+                      pending={isPendingFor(`delete:${banner.id}`)}
+                      idle="Delete"
+                      busy="Deleting…"
+                    />
                   </button>
                 </div>
               </div>

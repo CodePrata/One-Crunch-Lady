@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createPromoCode, deletePromoCode, togglePromoCodeActive } from "@/app/actions/admin";
-import { assertOk } from "@/lib/admin-client";
-import type { AdminPromoCode } from "@/types/admin";
+import PendingLabel from "@/components/features/admin/PendingLabel";
+import { useAdminPending } from "@/hooks/useAdminPending";
+import { assertOk, errorMessage } from "@/lib/admin-client";
+import type { AdminFeedbackHandler, AdminPromoCode } from "@/types/admin";
 
 interface PromoCodeDraft {
   code: string;
@@ -54,9 +56,10 @@ export default function AdminPromoCodesPanel({
   onFeedback,
 }: {
   initialPromoCodes: AdminPromoCode[];
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const router = useRouter();
+  const { isPending, isPendingFor, run } = useAdminPending();
   const [promoCodes, setPromoCodes] = useState<AdminPromoCode[]>(initialPromoCodes);
   const [isCreating, setIsCreating] = useState(false);
   const [draft, setDraft] = useState<PromoCodeDraft>(EMPTY_PROMO_DRAFT);
@@ -65,58 +68,70 @@ export default function AdminPromoCodesPanel({
     setPromoCodes(initialPromoCodes);
   }, [initialPromoCodes]);
 
-  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
+  function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    try {
-      const result = await createPromoCode({
-        code: draft.code,
-        discount_type: draft.discount_type,
-        discount_value: Number(draft.discount_value),
-        min_subtotal: draft.min_subtotal ? Number(draft.min_subtotal) : undefined,
-        max_redemptions: draft.max_redemptions ? Number(draft.max_redemptions) : undefined,
-        starts_at: draft.starts_at || undefined,
-        expires_at: draft.expires_at || undefined,
-      });
-      assertOk(result);
-      onFeedback("Promo code created.");
-      setDraft(EMPTY_PROMO_DRAFT);
-      setIsCreating(false);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to create promo code.");
-    }
+    return run("create", async () => {
+      try {
+        const result = await createPromoCode({
+          code: draft.code,
+          discount_type: draft.discount_type,
+          discount_value: Number(draft.discount_value),
+          min_subtotal: draft.min_subtotal ? Number(draft.min_subtotal) : undefined,
+          max_redemptions: draft.max_redemptions ? Number(draft.max_redemptions) : undefined,
+          starts_at: draft.starts_at || undefined,
+          expires_at: draft.expires_at || undefined,
+        });
+        assertOk(result);
+        onFeedback({
+          tone: "success",
+          message: `Promo code ${draft.code.trim().toUpperCase()} created.`,
+        });
+        setDraft(EMPTY_PROMO_DRAFT);
+        setIsCreating(false);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to create promo code.") });
+      }
+    });
   }
 
-  async function handleToggle(promoCodeId: string, isActive: boolean) {
-    try {
-      assertOk(await togglePromoCodeActive(promoCodeId, isActive));
-      onFeedback("Promo code updated.");
-      setPromoCodes((current) =>
-        current.map((promo) =>
-          promo.id === promoCodeId ? { ...promo, is_active: isActive } : promo
-        )
-      );
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to update promo code.");
-    }
+  function handleToggle(promoCodeId: string, isActive: boolean) {
+    return run(`toggle:${promoCodeId}`, async () => {
+      try {
+        assertOk(await togglePromoCodeActive(promoCodeId, isActive));
+        onFeedback({
+          tone: "success",
+          message: isActive ? "Promo code activated." : "Promo code deactivated.",
+        });
+        setPromoCodes((current) =>
+          current.map((promo) =>
+            promo.id === promoCodeId ? { ...promo, is_active: isActive } : promo
+          )
+        );
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to update promo code.") });
+      }
+    });
   }
 
-  async function handleDelete(promoCodeId: string) {
+  function handleDelete(promoCodeId: string) {
     const confirmed = window.confirm("Delete this promo code? This cannot be undone.");
     if (!confirmed) {
       return;
     }
 
-    try {
-      assertOk(await deletePromoCode(promoCodeId));
-      onFeedback("Promo code deleted.");
-      setPromoCodes((current) => current.filter((promo) => promo.id !== promoCodeId));
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to delete promo code.");
-    }
+    return run(`delete:${promoCodeId}`, async () => {
+      try {
+        assertOk(await deletePromoCode(promoCodeId));
+        onFeedback({ tone: "success", message: "Promo code deleted." });
+        setPromoCodes((current) => current.filter((promo) => promo.id !== promoCodeId));
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to delete promo code.") });
+      }
+    });
   }
 
   return (
@@ -232,9 +247,15 @@ export default function AdminPromoCodesPanel({
             </div>
             <button
               type="submit"
-              className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark"
+              disabled={isPending}
+              aria-busy={isPendingFor("create")}
+              className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark disabled:cursor-wait"
             >
-              Create Promo Code
+              <PendingLabel
+                pending={isPendingFor("create")}
+                idle="Create Promo Code"
+                busy="Creating…"
+              />
             </button>
           </form>
         ) : null}
@@ -265,20 +286,32 @@ export default function AdminPromoCodesPanel({
                       <button
                         type="button"
                         onClick={() => handleToggle(promo.id, !promo.is_active)}
-                        className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold ${
+                        disabled={isPending}
+                        aria-busy={isPendingFor(`toggle:${promo.id}`)}
+                        className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold disabled:cursor-wait ${
                           promo.is_active
                             ? "bg-hero-yellow text-cookie-brown-dark"
                             : "bg-cookie-brown-dark text-flour-white"
                         }`}
                       >
-                        {promo.is_active ? "Deactivate" : "Activate"}
+                        <PendingLabel
+                          pending={isPendingFor(`toggle:${promo.id}`)}
+                          idle={promo.is_active ? "Deactivate" : "Activate"}
+                          busy={promo.is_active ? "Deactivating…" : "Activating…"}
+                        />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDelete(promo.id)}
-                        className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red"
+                        disabled={isPending}
+                        aria-busy={isPendingFor(`delete:${promo.id}`)}
+                        className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark transition hover:text-power-red disabled:cursor-wait"
                       >
-                        Delete
+                        <PendingLabel
+                          pending={isPendingFor(`delete:${promo.id}`)}
+                          idle="Delete"
+                          busy="Deleting…"
+                        />
                       </button>
                     </div>
                   </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import AdminBannersPanel from "@/components/features/admin/AdminBannersPanel";
 import AdminBrandingPanel from "@/components/features/admin/AdminBrandingPanel";
@@ -8,10 +8,13 @@ import AdminFaqPanel from "@/components/features/admin/AdminFaqPanel";
 import AdminOrdersPanel from "@/components/features/admin/AdminOrdersPanel";
 import AdminProductsPanel from "@/components/features/admin/AdminProductsPanel";
 import AdminPromoCodesPanel from "@/components/features/admin/AdminPromoCodesPanel";
+import AdminToast, { type AdminToastMessage } from "@/components/features/admin/AdminToast";
+import PendingLabel from "@/components/features/admin/PendingLabel";
 import { createClient } from "@/lib/supabase/client";
 import type {
   AdminBanner,
   AdminBranding,
+  AdminFeedback,
   AdminFaqItem,
   AdminOrder,
   AdminProduct,
@@ -58,7 +61,20 @@ export default function AdminOrdersClient({
   const router = useRouter();
   const supabase = createClient();
   const [activeTab, setActiveTab] = useState<AdminTab>("ORDERS");
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<AdminToastMessage | null>(null);
+  const feedbackIdRef = useRef(0);
+  const [isRefreshing, startRefresh] = useTransition();
+
+  const handleFeedback = useCallback((next: AdminFeedback) => {
+    feedbackIdRef.current += 1;
+    setFeedback({ ...next, id: feedbackIdRef.current });
+  }, []);
+  const dismissFeedback = useCallback(() => setFeedback(null), []);
+
+  function switchTab(tab: AdminTab) {
+    setActiveTab(tab);
+    setFeedback(null);
+  }
 
   async function handleLogout() {
     await supabase.auth.signOut();
@@ -73,10 +89,12 @@ export default function AdminOrdersClient({
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => router.refresh()}
-            className="tap-target rounded-md border-2 border-cookie-brown px-4 font-semibold text-cookie-brown-dark"
+            onClick={() => startRefresh(() => router.refresh())}
+            disabled={isRefreshing}
+            aria-busy={isRefreshing}
+            className="tap-target rounded-md border-2 border-cookie-brown px-4 font-semibold text-cookie-brown-dark disabled:cursor-wait"
           >
-            Refresh
+            <PendingLabel pending={isRefreshing} idle="Refresh" busy="Refreshing…" />
           </button>
           <button
             type="button"
@@ -93,7 +111,7 @@ export default function AdminOrdersClient({
           <button
             key={tab.id}
             type="button"
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => switchTab(tab.id)}
             className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold ${
               activeTab === tab.id
                 ? "bg-cookie-brown-dark text-flour-white"
@@ -106,27 +124,25 @@ export default function AdminOrdersClient({
       </div>
 
       {activeTab === "ORDERS" ? (
-        <AdminOrdersPanel initialOrders={initialOrders} onFeedback={setFeedback} />
+        <AdminOrdersPanel initialOrders={initialOrders} onFeedback={handleFeedback} />
       ) : null}
       {activeTab === "PRODUCTS" ? (
-        <AdminProductsPanel initialProducts={initialProducts} onFeedback={setFeedback} />
+        <AdminProductsPanel initialProducts={initialProducts} onFeedback={handleFeedback} />
       ) : null}
       {activeTab === "BANNERS" ? (
-        <AdminBannersPanel initialBanners={initialBanners} onFeedback={setFeedback} />
+        <AdminBannersPanel initialBanners={initialBanners} onFeedback={handleFeedback} />
       ) : null}
       {activeTab === "PROMO_CODES" ? (
-        <AdminPromoCodesPanel initialPromoCodes={initialPromoCodes} onFeedback={setFeedback} />
+        <AdminPromoCodesPanel initialPromoCodes={initialPromoCodes} onFeedback={handleFeedback} />
       ) : null}
       {activeTab === "FAQ" ? (
-        <AdminFaqPanel initialFaqItems={initialFaqItems} onFeedback={setFeedback} />
+        <AdminFaqPanel initialFaqItems={initialFaqItems} onFeedback={handleFeedback} />
       ) : null}
       {activeTab === "BRANDING" ? (
-        <AdminBrandingPanel initialBranding={initialBranding} onFeedback={setFeedback} />
+        <AdminBrandingPanel initialBranding={initialBranding} onFeedback={handleFeedback} />
       ) : null}
 
-      {feedback ? (
-        <p className="mt-4 text-sm font-semibold text-cookie-brown-dark">{feedback}</p>
-      ) : null}
+      <AdminToast feedback={feedback} onDismiss={dismissFeedback} />
     </main>
   );
 }

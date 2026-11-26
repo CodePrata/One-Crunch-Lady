@@ -3,9 +3,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { resendOrderConfirmation, updateOrderStatus } from "@/app/actions/admin";
+import PendingLabel from "@/components/features/admin/PendingLabel";
+import { useAdminPending } from "@/hooks/useAdminPending";
+import { errorMessage } from "@/lib/admin-client";
 import { createClient } from "@/lib/supabase/client";
 import { toWhatsAppNumber } from "@/lib/utils";
-import type { AdminOrder, AdminOrderTransition, OrderStatus } from "@/types/admin";
+import type {
+  AdminFeedbackHandler,
+  AdminOrder,
+  AdminOrderTransition,
+  OrderStatus,
+} from "@/types/admin";
 
 type StatusTab = "ALL" | "UNPAID" | "PAID" | "READY" | "CLOSED";
 
@@ -36,6 +44,13 @@ const TRANSITION_LABELS: Record<AdminOrderTransition, string> = {
   READY: "Mark as Ready",
   COLLECTED: "Mark as Collected",
   CANCELLED: "Cancel Order",
+};
+
+const TRANSITION_BUSY_LABELS: Record<AdminOrderTransition, string> = {
+  PAID: "Marking as Paid…",
+  READY: "Marking as Ready…",
+  COLLECTED: "Marking as Collected…",
+  CANCELLED: "Cancelling…",
 };
 
 /** Which buttons each status shows - mirrors transition_order_status (migration 023). */
@@ -79,13 +94,13 @@ export default function AdminOrdersPanel({
   onFeedback,
 }: {
   initialOrders: AdminOrder[];
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const router = useRouter();
   const supabase = createClient();
   const [orders, setOrders] = useState<AdminOrder[]>(initialOrders);
   const [activeTab, setActiveTab] = useState<StatusTab>("ALL");
-  const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
+  const { isPending, isPendingFor, run } = useAdminPending();
 
   useEffect(() => {
     setOrders(initialOrders);
@@ -138,29 +153,51 @@ export default function AdminOrdersPanel({
     return Array.from(totals.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [orders]);
 
-  async function handleStatusUpdate(orderId: number, status: AdminOrderTransition) {
+  function handleStatusUpdate(orderId: number, status: AdminOrderTransition) {
     if (!window.confirm(CONFIRM_MESSAGES[status])) {
       return;
     }
 
-    setBusyOrderId(orderId);
-    const result = await updateOrderStatus(orderId, status);
-    setBusyOrderId(null);
-    // Refresh either way: a "status changed but email failed" result is
-    // still a changed status.
-    router.refresh();
-    onFeedback(result.ok ? `Order updated to ${status}.` : result.error);
+    return run(`status:${orderId}:${status}`, async () => {
+      try {
+        const result = await updateOrderStatus(orderId, status);
+        onFeedback(
+          result.ok
+            ? { tone: "success", message: `Order updated to ${status}.` }
+            : { tone: "error", message: result.error }
+        );
+      } catch (error) {
+        onFeedback({
+          tone: "error",
+          message: errorMessage(error, "Couldn't update the order. Please try again."),
+        });
+      }
+      // Refresh either way: a "status changed but email failed" result is
+      // still a changed status.
+      router.refresh();
+    });
   }
 
-  async function handleResendConfirmation(orderId: number) {
+  function handleResendConfirmation(orderId: number) {
     if (!window.confirm("Send the order confirmation email to this customer again?")) {
       return;
     }
 
-    setBusyOrderId(orderId);
-    const result = await resendOrderConfirmation(orderId);
-    setBusyOrderId(null);
-    onFeedback(result.ok ? "Confirmation email sent again." : result.error);
+    return run(`resend:${orderId}`, async () => {
+      try {
+        const result = await resendOrderConfirmation(orderId);
+        onFeedback(
+          result.ok
+            ? { tone: "success", message: "Confirmation email sent again." }
+            : { tone: "error", message: result.error }
+        );
+      } catch (error) {
+        onFeedback({
+          tone: "error",
+          message: errorMessage(error, "Couldn't send the email. Please try again."),
+        });
+      }
+    });
   }
 
   return (
@@ -217,7 +254,6 @@ export default function AdminOrdersPanel({
         <div className="space-y-3">
           {filteredOrders.map((order) => {
             const waNumber = toWhatsAppNumber(order.customer_phone);
-            const isBusy = busyOrderId === order.id;
             const hasDiscount = Number(order.discount_amount ?? 0) > 0;
 
             return (
@@ -247,17 +283,22 @@ export default function AdminOrdersPanel({
                       <button
                         key={transition}
                         type="button"
-                        disabled={isBusy}
+                        disabled={isPending}
+                        aria-busy={isPendingFor(`status:${order.id}:${transition}`)}
                         onClick={() => handleStatusUpdate(order.id, transition)}
                         className={
                           transition === "CANCELLED"
-                            ? "tap-target rounded-md border-2 border-cookie-brown bg-flour-white px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-not-allowed"
+                            ? "tap-target rounded-md border-2 border-cookie-brown bg-flour-white px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-wait"
                             : transition === "READY"
-                              ? "tap-target rounded-md border-[3px] border-cookie-brown bg-power-red px-4 text-sm font-semibold text-flour-white disabled:cursor-not-allowed"
-                              : "tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-not-allowed"
+                              ? "tap-target rounded-md border-[3px] border-cookie-brown bg-power-red px-4 text-sm font-semibold text-flour-white disabled:cursor-wait"
+                              : "tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-wait"
                         }
                       >
-                        {TRANSITION_LABELS[transition]}
+                        <PendingLabel
+                          pending={isPendingFor(`status:${order.id}:${transition}`)}
+                          idle={TRANSITION_LABELS[transition]}
+                          busy={TRANSITION_BUSY_LABELS[transition]}
+                        />
                       </button>
                     ))}
                   </div>
@@ -314,11 +355,16 @@ export default function AdminOrdersPanel({
                     {order.customer_email && !CLOSED_STATUSES.includes(order.status) ? (
                       <button
                         type="button"
-                        disabled={isBusy}
+                        disabled={isPending}
+                        aria-busy={isPendingFor(`resend:${order.id}`)}
                         onClick={() => handleResendConfirmation(order.id)}
-                        className="tap-target rounded-md border-2 border-cookie-brown px-3 font-semibold text-cookie-brown-dark disabled:cursor-not-allowed"
+                        className="tap-target rounded-md border-2 border-cookie-brown px-3 font-semibold text-cookie-brown-dark disabled:cursor-wait"
                       >
-                        Resend confirmation email
+                        <PendingLabel
+                          pending={isPendingFor(`resend:${order.id}`)}
+                          idle="Resend confirmation email"
+                          busy="Sending…"
+                        />
                       </button>
                     ) : null}
                   </div>

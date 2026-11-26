@@ -9,9 +9,11 @@ import {
   toggleProductAvailability,
   updateProduct,
 } from "@/app/actions/admin";
-import { assertOk } from "@/lib/admin-client";
-import type { AdminProduct } from "@/types/admin";
 import CloudinaryImageField from "@/components/features/admin/CloudinaryImageField";
+import PendingLabel from "@/components/features/admin/PendingLabel";
+import { useAdminPending } from "@/hooks/useAdminPending";
+import { assertOk, errorMessage } from "@/lib/admin-client";
+import type { AdminFeedbackHandler, AdminProduct } from "@/types/admin";
 
 interface ProductDraft {
   name: string;
@@ -54,9 +56,10 @@ export default function AdminProductsPanel({
   onFeedback,
 }: {
   initialProducts: AdminProduct[];
-  onFeedback: (message: string) => void;
+  onFeedback: AdminFeedbackHandler;
 }) {
   const router = useRouter();
+  const { isPending, isPendingFor, run } = useAdminPending();
   const [products, setProducts] = useState<AdminProduct[]>(initialProducts);
   const [isCreatingProduct, setIsCreatingProduct] = useState(false);
   const [newProduct, setNewProduct] = useState<ProductDraft>(EMPTY_PRODUCT_DRAFT);
@@ -72,36 +75,43 @@ export default function AdminProductsPanel({
     setProducts(initialProducts);
   }, [initialProducts]);
 
-  async function handleToggleProduct(productId: string, isAvailable: boolean) {
-    try {
-      assertOk(await toggleProductAvailability(productId, isAvailable));
-      onFeedback("Product availability updated.");
-      setProducts((current) =>
-        current.map((product) =>
-          product.id === productId ? { ...product, is_available: isAvailable } : product
-        )
-      );
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to update product.");
-    }
+  function handleToggleProduct(productId: string, isAvailable: boolean) {
+    return run(`toggle:${productId}`, async () => {
+      try {
+        assertOk(await toggleProductAvailability(productId, isAvailable));
+        onFeedback({
+          tone: "success",
+          message: isAvailable ? "Product is now on sale." : "Product hidden from the shop.",
+        });
+        setProducts((current) =>
+          current.map((product) =>
+            product.id === productId ? { ...product, is_available: isAvailable } : product
+          )
+        );
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to update product.") });
+      }
+    });
   }
 
-  async function handleCreateProduct(event: React.FormEvent<HTMLFormElement>) {
+  function handleCreateProduct(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    try {
-      const result = await createProduct({
-        ...newProduct,
-        price: Number(newProduct.price),
-      });
-      assertOk(result);
-      onFeedback("Product created.");
-      setNewProduct(EMPTY_PRODUCT_DRAFT);
-      setIsCreatingProduct(false);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to create product.");
-    }
+    return run("create", async () => {
+      try {
+        const result = await createProduct({
+          ...newProduct,
+          price: Number(newProduct.price),
+        });
+        assertOk(result);
+        onFeedback({ tone: "success", message: `"${newProduct.name.trim()}" created.` });
+        setNewProduct(EMPTY_PRODUCT_DRAFT);
+        setIsCreatingProduct(false);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to create product.") });
+      }
+    });
   }
 
   function startEditingProduct(product: AdminProduct) {
@@ -116,19 +126,21 @@ export default function AdminProductsPanel({
     });
   }
 
-  async function handleSaveEdit(productId: string) {
-    try {
-      const result = await updateProduct(productId, {
-        ...editDraft,
-        price: Number(editDraft.price),
-      });
-      assertOk(result);
-      onFeedback("Product updated.");
-      setEditingProductId(null);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to update product.");
-    }
+  function handleSaveEdit(productId: string) {
+    return run(`save:${productId}`, async () => {
+      try {
+        const result = await updateProduct(productId, {
+          ...editDraft,
+          price: Number(editDraft.price),
+        });
+        assertOk(result);
+        onFeedback({ tone: "success", message: "Product updated." });
+        setEditingProductId(null);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to update product.") });
+      }
+    });
   }
 
   function startEditingDiscount(product: AdminProduct) {
@@ -139,30 +151,34 @@ export default function AdminProductsPanel({
     });
   }
 
-  async function handleSaveDiscount(productId: string) {
-    try {
-      const result = await setProductDiscount(productId, {
-        discount_type: discountDraft.discount_type,
-        discount_value: Number(discountDraft.discount_value),
-      });
-      assertOk(result);
-      onFeedback("Discount applied.");
-      setDiscountEditingProductId(null);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to set discount.");
-    }
+  function handleSaveDiscount(productId: string) {
+    return run(`discount:${productId}`, async () => {
+      try {
+        const result = await setProductDiscount(productId, {
+          discount_type: discountDraft.discount_type,
+          discount_value: Number(discountDraft.discount_value),
+        });
+        assertOk(result);
+        onFeedback({ tone: "success", message: "Discount applied." });
+        setDiscountEditingProductId(null);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to set discount.") });
+      }
+    });
   }
 
-  async function handleClearDiscount(productId: string) {
-    try {
-      assertOk(await clearProductDiscount(productId));
-      onFeedback("Discount cleared.");
-      setDiscountEditingProductId(null);
-      router.refresh();
-    } catch (error) {
-      onFeedback(error instanceof Error ? error.message : "Failed to clear discount.");
-    }
+  function handleClearDiscount(productId: string) {
+    return run(`clear-discount:${productId}`, async () => {
+      try {
+        assertOk(await clearProductDiscount(productId));
+        onFeedback({ tone: "success", message: "Discount cleared." });
+        setDiscountEditingProductId(null);
+        router.refresh();
+      } catch (error) {
+        onFeedback({ tone: "error", message: errorMessage(error, "Failed to clear discount.") });
+      }
+    });
   }
 
   return (
@@ -249,9 +265,15 @@ export default function AdminProductsPanel({
 
             <button
               type="submit"
-              className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark"
+              disabled={isPending}
+              aria-busy={isPendingFor("create")}
+              className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 font-semibold text-cookie-brown-dark disabled:cursor-wait"
             >
-              Create Product
+              <PendingLabel
+                pending={isPendingFor("create")}
+                idle="Create Product"
+                busy="Creating…"
+              />
             </button>
           </form>
         ) : null}
@@ -269,13 +291,19 @@ export default function AdminProductsPanel({
                 <button
                   type="button"
                   onClick={() => handleToggleProduct(product.id, !product.is_available)}
-                  className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold ${
+                  disabled={isPending}
+                  aria-busy={isPendingFor(`toggle:${product.id}`)}
+                  className={`tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold disabled:cursor-wait ${
                     product.is_available
                       ? "bg-hero-yellow text-cookie-brown-dark"
                       : "bg-cookie-brown-dark text-flour-white"
                   }`}
                 >
-                  {product.is_available ? "Deactivate" : "Activate"}
+                  <PendingLabel
+                    pending={isPendingFor(`toggle:${product.id}`)}
+                    idle={product.is_available ? "Deactivate" : "Activate"}
+                    busy={product.is_available ? "Deactivating…" : "Activating…"}
+                  />
                 </button>
               </div>
 
@@ -318,13 +346,20 @@ export default function AdminProductsPanel({
                       <button
                         type="button"
                         onClick={() => handleSaveDiscount(product.id)}
-                        className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark"
+                        disabled={isPending}
+                        aria-busy={isPendingFor(`discount:${product.id}`)}
+                        className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-wait"
                       >
-                        Save Discount
+                        <PendingLabel
+                          pending={isPendingFor(`discount:${product.id}`)}
+                          idle="Save Discount"
+                          busy="Saving…"
+                        />
                       </button>
                       <button
                         type="button"
                         onClick={() => setDiscountEditingProductId(null)}
+                        disabled={isPending}
                         className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark"
                       >
                         Cancel
@@ -354,9 +389,15 @@ export default function AdminProductsPanel({
                         <button
                           type="button"
                           onClick={() => handleClearDiscount(product.id)}
-                          className="tap-target rounded-md border-2 border-cookie-brown px-3 text-xs font-semibold text-cookie-brown-dark"
+                          disabled={isPending}
+                          aria-busy={isPendingFor(`clear-discount:${product.id}`)}
+                          className="tap-target rounded-md border-2 border-cookie-brown px-3 text-xs font-semibold text-cookie-brown-dark disabled:cursor-wait"
                         >
-                          Clear Discount
+                          <PendingLabel
+                            pending={isPendingFor(`clear-discount:${product.id}`)}
+                            idle="Clear Discount"
+                            busy="Clearing…"
+                          />
                         </button>
                       ) : null}
                     </div>
@@ -436,13 +477,20 @@ export default function AdminProductsPanel({
                     <button
                       type="button"
                       onClick={() => handleSaveEdit(product.id)}
-                      className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark"
+                      disabled={isPending}
+                      aria-busy={isPendingFor(`save:${product.id}`)}
+                      className="tap-target rounded-md border-2 border-cookie-brown bg-hero-yellow px-4 text-sm font-semibold text-cookie-brown-dark disabled:cursor-wait"
                     >
-                      Save Product
+                      <PendingLabel
+                        pending={isPendingFor(`save:${product.id}`)}
+                        idle="Save Product"
+                        busy="Saving…"
+                      />
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingProductId(null)}
+                      disabled={isPending}
                       className="tap-target rounded-md border-2 border-cookie-brown px-4 text-sm font-semibold text-cookie-brown-dark"
                     >
                       Cancel

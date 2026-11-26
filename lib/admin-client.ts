@@ -11,3 +11,8 @@ export function assertOk(result: AdminResult): void {
     throw new Error(result.error);
   }
 }
+
+/** The message to show for a caught error, or `fallback` for a non-Error throw. */
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}

@@ -69,10 +69,10 @@ async function fetchHeaderBranding(): Promise<HeaderBranding> {
 
 /**
  * Read by the ROOT layout, so every page depends on it. Deliberately
- * `revalidate: false` rather than the 60s the other readers use: in
- * Next 14 a timed unstable_cache revalidate propagates to every page that
- * reads it, which would turn fully static pages (/story, /privacy, ...)
- * into 60s ISR and draw Netlify function invocations. Freshness comes
+ * `revalidate: false` rather than the 1-day backstop the other readers
+ * use: in Next 14 a timed unstable_cache revalidate propagates to every
+ * page that reads it, which would put fully static pages (/privacy,
+ * /terms, ...) on a timer too and draw Netlify function invocations. Freshness comes
  * from on-demand revalidation instead - the admin branding actions call
  * revalidateTag(BRANDING_CACHE_TAG) + revalidatePath("/", "layout")
  * (app/actions/admin.ts).

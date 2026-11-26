@@ -7,10 +7,9 @@ export const metadata: Metadata = {
   description: "Current promotions and offers from One Crunch Lady.",
 };
 
-// Matches app/(storefront)/page.tsx's convention - see lib/banners.ts's
-// doc comment for why this and the underlying unstable_cache revalidate
-// window are kept in sync.
-export const revalidate = 60;
+// Matches app/(storefront)/page.tsx - see lib/products.ts's doc comment
+// for why this and the underlying unstable_cache window are kept in sync.
+export const revalidate = 86400;
 
 export default async function PromotionPage() {
   const banners = await getActiveBanners();

@@ -43,15 +43,15 @@ async function fetchPublishedFaqItems(): Promise<FaqItem[]> {
 }
 
 /**
- * Mirrors lib/banners.ts's getActiveBanners() pattern: revalidates every
- * 60s, or immediately via revalidateTag(FAQ_CACHE_TAG) from the admin FAQ
- * actions (app/actions/admin.ts).
+ * Mirrors lib/banners.ts's getActiveBanners() pattern: refreshed
+ * immediately via revalidateTag(FAQ_CACHE_TAG) from the admin FAQ actions
+ * (app/actions/admin.ts), with a 1-day timer as a backstop.
  */
 export const getPublishedFaqItems = unstable_cache(
   fetchPublishedFaqItems,
   ["published-faq-items"],
   {
-    revalidate: 60,
+    revalidate: 86400,
     tags: [FAQ_CACHE_TAG],
   }
 );

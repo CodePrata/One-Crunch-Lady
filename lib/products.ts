@@ -81,12 +81,19 @@ async function fetchCatalogProducts(): Promise<CatalogProduct[]> {
  * The one product read shared by the storefront layout (cart shell:
  * bubble/drawer/toast) and every page under app/(storefront) - a single
  * cached call serves all of them instead of each page re-querying
- * Supabase. Revalidates every 60s, matching the previous per-page
- * `export const revalidate = 60`, or immediately via
- * revalidateTag(PRODUCTS_CACHE_TAG) from admin product mutations
- * (see app/actions/admin.ts) - keep both in sync with any change here.
+ * Supabase.
+ *
+ * Freshness comes from the admin: every product mutation calls
+ * revalidateTag(PRODUCTS_CACHE_TAG) (app/actions/admin.ts), which
+ * refreshes every storefront page at once. The 1-day timer is only a
+ * backstop for edits made directly in Supabase. It was 60s, but in Next 14
+ * a timed unstable_cache window also becomes the timer for every page
+ * that reads it (this layout read covers /story, /contact and /cart too).
+ * That re-rendered 7 pages about once a minute and cost Netlify function
+ * credits for unchanged content. Keep the pages' `export const revalidate`
+ * (and lib/banners.ts / lib/faq.ts) at the same value.
  */
 export const getCatalogProducts = unstable_cache(fetchCatalogProducts, ["catalog-products"], {
-  revalidate: 60,
+  revalidate: 86400,
   tags: [PRODUCTS_CACHE_TAG],
 });

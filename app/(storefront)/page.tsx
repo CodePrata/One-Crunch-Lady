@@ -2,7 +2,12 @@ import Link from "next/link";
 import ProductCard from "@/components/features/ProductCard";
 import { getCatalogProducts } from "@/lib/products";
 
-export const revalidate = 60;
+// Daily backstop only. Admin edits refresh this page straight away
+// (revalidatePath/revalidateTag in app/actions/admin.ts). A 60s timer
+// re-rendered it about once a minute while visitors were around, which
+// cost Netlify function credits for content that hadn't changed. See
+// lib/products.ts. Must be a literal number (Next reads it statically).
+export const revalidate = 86400;
 
 const FEATURED_PRODUCT_COUNT = 3;
 

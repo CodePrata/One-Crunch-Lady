@@ -47,7 +47,7 @@ export function getEffectivePrice(product: DiscountableProduct): EffectivePrice 
   // FIXED. The DB check constraint (012_add_product_discounts.sql)
   // guarantees discount_value < price, so this can't actually go
   // negative - Math.max(0, ...) is a defensive floor only, in case a
-  // stale cached read (unstable_cache, 60s window) briefly disagrees
+  // stale cached read (unstable_cache, see lib/products.ts) briefly disagrees
   // with a price change that landed between reads.
   const discountValueCents = Math.round(product.discountValue * 100);
   const discountedCents = Math.max(0, priceCents - discountValueCents);

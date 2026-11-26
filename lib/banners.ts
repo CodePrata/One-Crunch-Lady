@@ -55,11 +55,11 @@ async function fetchActiveBanners(): Promise<PromotionBanner[]> {
 }
 
 /**
- * Mirrors lib/products.ts's getCatalogProducts() pattern: revalidates
- * every 60s, or immediately via revalidateTag(BANNERS_CACHE_TAG) from the
- * admin banner actions (app/actions/admin.ts).
+ * Mirrors lib/products.ts's getCatalogProducts() pattern: refreshed
+ * immediately via revalidateTag(BANNERS_CACHE_TAG) from the admin banner
+ * actions (app/actions/admin.ts), with a 1-day timer as a backstop.
  */
 export const getActiveBanners = unstable_cache(fetchActiveBanners, ["active-promotion-banners"], {
-  revalidate: 60,
+  revalidate: 86400,
   tags: [BANNERS_CACHE_TAG],
 });

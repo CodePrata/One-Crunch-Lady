@@ -7,11 +7,11 @@ export const metadata: Metadata = {
   description: "Answers to common questions about ordering from One Crunch Lady.",
 };
 
-// Matches app/(storefront)/page.tsx's convention - see lib/faq.ts's doc
-// comment for why this and the underlying unstable_cache revalidate
-// window are kept in sync. Content is managed from the admin FAQ tab
-// (faq_items table, 016_create_faq_items.sql).
-export const revalidate = 60;
+// Matches app/(storefront)/page.tsx - see lib/products.ts's doc comment
+// for why this and the underlying unstable_cache window are kept in sync.
+// Content is managed from the admin FAQ tab (faq_items table,
+// 016_create_faq_items.sql).
+export const revalidate = 86400;
 
 export default async function FaqPage() {
   const faqItems = await getPublishedFaqItems();

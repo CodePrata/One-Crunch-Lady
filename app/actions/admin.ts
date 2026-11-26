@@ -13,6 +13,7 @@ import { BRANDING_CACHE_TAG } from "@/lib/branding";
 import { sendEmail } from "@/lib/email";
 import { FAQ_CACHE_TAG } from "@/lib/faq";
 import { sendOrderReceivedEmail } from "@/lib/order-emails";
+import { createProductSlug, normalizeProductName } from "@/lib/product-slug";
 import { PRODUCTS_CACHE_TAG } from "@/lib/products";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { bannerSchema } from "@/lib/validations/banner";
@@ -268,13 +269,31 @@ export async function toggleProductAvailability(
   });
 }
 
-function slugifyProductName(name: string): string {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-");
+/**
+ * Blocks a second product with the same visible name (ignoring case and
+ * spacing), including hidden/unavailable ones: customers couldn't tell
+ * them apart, and the bake list sums quantities by product name.
+ */
+async function assertProductNameFree(
+  supabase: ReturnType<typeof supabaseAdmin>,
+  name: string,
+  excludeProductId?: string
+): Promise<void> {
+  const { data, error } = await supabase.from("products").select("id,name");
+  if (error) {
+    adminFail("Couldn't check the product name. Please try again.", error);
+  }
+
+  const wanted = normalizeProductName(name);
+  const clash = (data ?? []).find(
+    (row: { id: string; name: string }) =>
+      row.id !== excludeProductId && normalizeProductName(row.name) === wanted
+  );
+  if (clash) {
+    adminFail(
+      `A product called "${clash.name}" already exists (it may be hidden from the shop). Please use a different name.`
+    );
+  }
 }
 
 export async function createProduct(data: CreateProductInput): Promise<AdminResult> {
@@ -299,9 +318,11 @@ export async function createProduct(data: CreateProductInput): Promise<AdminResu
     // (null), not "".
     const cleanCategory = parsed.data.category || null;
 
+    await assertProductNameFree(supabase, cleanName);
+
     const { error } = await supabase.from("products").insert({
       name: cleanName,
-      slug: slugifyProductName(cleanName),
+      slug: createProductSlug(cleanName),
       description: cleanDescription,
       price: cleanPrice,
       image_url: cleanImageUrl || null,
@@ -312,7 +333,7 @@ export async function createProduct(data: CreateProductInput): Promise<AdminResu
 
     if (error) {
       if (error.code === "23505") {
-        adminFail("A product with that name already exists.", error);
+        adminFail("That clashes with an existing product. Try a slightly different name.", error);
       }
       adminFail("Couldn't create the product. Please try again.", error);
     }
@@ -349,6 +370,8 @@ export async function updateProduct(
     } = parsed.data;
     // Nullable per 008_add_category_to_products.sql - see createProduct.
     const cleanCategory = parsed.data.category || null;
+
+    await assertProductNameFree(supabase, cleanName, productId);
 
     const { error } = await supabase
       .from("products")
